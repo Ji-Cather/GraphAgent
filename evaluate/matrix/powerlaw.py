@@ -166,8 +166,7 @@ def calculate_macro_properties(G:nx.Graph,
 
 
         # 设置全局字体
-        plt.rcParams['font.family'] = font_prop.get_name()
-        plt.rcParams['font.sans-serif'] = [font_prop.get_name()]
+        # Use Matplotlib's configured font; no host-specific font is required.
         if xmin==0:
             xmin = None
         # xmin = int(0.05*max(degree_list))

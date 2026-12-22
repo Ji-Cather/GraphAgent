@@ -2,7 +2,6 @@ import networkx as nx
 import numpy as np
 from scipy.spatial.distance import jensenshannon
 import os
-import torch
 import json
 from scipy.stats import norm
 import matplotlib.pyplot as plt
@@ -180,129 +179,135 @@ def compare_items_movie(item1, item2):
     return 1 if date_1 > date_2 else -1
     
 
+def movie_daily_statistics(G):
+    """Daily movie count and mean degree, on the full inclusive calendar.
+
+    Directed graphs use movie in-degree. A date with no released movies is
+    assigned count=0 and mean_degree=0; it is retained, never removed before
+    Fourier analysis. This assumes the supplied graph is complete for its date
+    range: missing records cannot be distinguished from zero-release dates.
+    """
+    rows = [
+        (datetime.strptime(data["timestamp"], "%Y%m%d"),
+         G.in_degree(node) if nx.is_directed(G) else G.degree(node))
+        for node, data in G.nodes(data=True) if data.get("bipartite") == 1
+    ]
+    if not rows:
+        return pd.DataFrame(columns=["count", "mean_degree"],
+                            index=pd.DatetimeIndex([], name="timestamp"))
+    frame = pd.DataFrame(rows, columns=["timestamp", "degree"])
+    daily = frame.set_index("timestamp")["degree"].resample("1D").agg(["count", "mean"])
+    return daily.rename(columns={"mean": "mean_degree"}).fillna(0)
+
+
+def periodic_snr(values, sample_spacing=1.0, minimum_peak_fraction=0.5):
+    """Estimate a resolved periodic peak's power SNR on equally spaced data.
+
+    Remove the mean, then use a rectangular-window, one-sided periodogram.
+    DC is excluded. Signal power is the strongest nonzero-frequency bin
+    (bandwidth/resolution = 1 / (N * sample_spacing)); noise power is the sum
+    of all remaining non-DC bins. The result is 10*log10(signal/noise) dB.
+    A peak must account for more than ``minimum_peak_fraction`` of non-DC
+    power to be called a dominant resolved periodic peak. This is an explicit
+    concentration heuristic, not a statistical significance test. Off-bin frequencies can leak into
+    the noise band. At least four samples and two non-DC bins are required.
+
+    ``snr_db`` is None for insufficient/constant/no-dominant-peak series and
+    +inf with status ``zero_noise`` for a resolved, noise-free periodic peak.
+    Nonfinite samples are rejected; calendar gaps must be handled upstream.
+    """
+    values = np.asarray(values, dtype=float)
+    if values.ndim != 1 or not np.all(np.isfinite(values)):
+        raise ValueError("values must be a finite one-dimensional series")
+    if not np.isfinite(sample_spacing) or sample_spacing <= 0:
+        raise ValueError("sample_spacing must be positive and finite")
+    if not 0.5 <= minimum_peak_fraction < 1:
+        raise ValueError("minimum_peak_fraction must be in [0.5, 1)")
+    size = len(values)
+    result = {
+        "status": "insufficient_samples", "snr_db": None,
+        "peak_frequency": None, "period": None,
+        "signal_power": 0.0, "noise_power": 0.0,
+        "bin_width": 1.0 / (size * sample_spacing) if size else None,
+        "frequencies": np.array([]), "power": np.array([]),
+    }
+    if size < 4:
+        return result
+    centered = values - np.mean(values)
+    frequencies = np.fft.rfftfreq(size, d=sample_spacing)[1:]
+    power = np.abs(np.fft.rfft(centered))[1:] ** 2 / size ** 2
+    # Double positive frequencies with a negative-frequency partner, but not
+    # the Nyquist bin (even N). Sum(power) equals the centered sample variance.
+    power *= 2
+    if size % 2 == 0:
+        power[-1] /= 2
+    result.update(frequencies=frequencies, power=power)
+    if np.all(values == values[0]):
+        result["status"] = "constant"
+        return result
+    total_power = float(np.sum(power))
+    if total_power == 0:
+        result["status"] = "constant"
+        return result
+    peak_index = int(np.argmax(power))
+    signal_power = float(power[peak_index])
+    noise_power = float(np.sum(np.delete(power, peak_index)))
+    result.update(signal_power=signal_power, noise_power=noise_power,
+                  peak_frequency=float(frequencies[peak_index]),
+                  period=float(1 / frequencies[peak_index]))
+    if signal_power / total_power <= minimum_peak_fraction:
+        result["status"] = "no_dominant_peak"
+        return result
+    # Treat only floating-point roundoff as zero, rather than inventing a
+    # finite score with an arbitrary epsilon in the noise denominator.
+    if noise_power <= np.finfo(float).eps * size * total_power:
+        result.update(status="zero_noise", snr_db=float("inf"), noise_power=0.0)
+    else:
+        result.update(status="ok", snr_db=float(10 * np.log10(signal_power / noise_power)))
+    return result
+
+
+def _normalized(values):
+    values = np.asarray(values, dtype=float)
+    span = np.ptp(values) if len(values) else 0
+    return (values - values.min()) / span if span else np.zeros_like(values)
+
+
 def plot_node_variance(G:nx.DiGraph,
             save_dir:str,
             graph_name:str):
-    from scipy.fftpack import fft
-    nodes_of_part_1 = list(filter(lambda d:d[1]['bipartite'] == 1, G.nodes(data=True)))
-    # 按照node的time进行排序
-    nodes = sorted(nodes_of_part_1, key=cmp_to_key(compare_items_movie))
+    daily = movie_daily_statistics(G)
+    result = periodic_snr(daily["mean_degree"].to_numpy())
+    fig, (time_ax, spectrum_ax) = plt.subplots(2, 1, figsize=(6, 10))
+    time_ax.bar(daily.index, _normalized(daily["count"]), color='skyblue', alpha=0.7)
+    time_ax.set_xlabel('Time')
+    time_ax.set_ylabel('Proportion of Movie Number', color='skyblue')
+    time_ax.tick_params(axis='y', labelcolor='skyblue')
+    degree_ax = time_ax.twinx()
+    degree_ax.bar(daily.index, _normalized(daily["mean_degree"]), color='#000080')
+    degree_ax.set_ylabel('Proportion of $k$', color='#000080')
+    degree_ax.tick_params(axis='y', labelcolor='#000080')
 
-    data = {
-        'node_id': [node[0] for node in nodes],
-        'timestamp': [datetime.strptime(node[1].get("timestamp"),
-                                        "%Y%m%d") for node in nodes]
-    }
-
-    df = pd.DataFrame(data)
-
-    # 将时间字符串转换为pandas的datetime类型
-    df['timestamp'] = pd.to_datetime(df['timestamp'])
-    # df = df.query('timestamp < "2001-01-01"')
-    # 选择合适的时间间隔，比如，按天、按周、按月分箱
-    # 这里以按天为例，设置'1D'表示按天分箱
-    # 你可以根据需要设置为'7D', '1M', '1Y'等
-
-    # 使用pd.Grouper进行分箱，然后计数
-    # 'freq'参数定义分箱的频率
-    grouped = df.groupby(pd.Grouper(key='timestamp', freq='1D'))
-
-    # 进行计数
-    count_per_bin = grouped['node_id'].count()
-    normalized_values = (count_per_bin.values - count_per_bin.values.min()) / (count_per_bin.values.max() - count_per_bin.values.min())
-
-    plt.figure(figsize=(6, 10))
-
-    ax1 = plt.subplot(2, 1, 1)
-
-
-    # 左边的 Y 轴
-    ax1.bar(count_per_bin.index, normalized_values, color='skyblue', alpha=0.7,)
-    ax1.set_xlabel('Time')
-    ax1.set_ylabel('Proportion of Movie Number', color='skyblue')
-    ax1.tick_params(axis='y', labelcolor='skyblue')
-
-   
-    node_indexs = [node[0] for node in nodes]
-    
-    # 计算度分布
-    if nx.is_directed(G):
-        degrees = [G.in_degree(n) for n in node_indexs]
+    score = result["snr_db"]
+    score_label = f"{score:.2f} dB" if score is not None else result["status"]
+    if result["status"] == "zero_noise":
+        score_label += " (zero noise)"
+    label = f"Degree power, SNR = {score_label}"
+    if len(result["frequencies"]):
+        spectrum_ax.stem(result["frequencies"], result["power"], 'b',
+                         markerfmt=" ", basefmt="-b", label=label)
     else:
-        degrees = [G.degree(n) for n in node_indexs]
-    
-    data = {
-        'timestamp': [datetime.strptime(node[1].get("timestamp"),
-                                        "%Y%m%d") for node in nodes],
-        'degree': degrees
-    }
-
-    # 创建DataFrame
-    df = pd.DataFrame(data)
-    df['timestamp'] = pd.to_datetime(df['timestamp'])
-    # df = df.query('timestamp < "2000-11-01"')
-    # 注意，我们需要设定时间戳列为index，才能使用resample
-    df.set_index('timestamp', inplace=True)
-    
-    
-    # 计算每个箱（每天）的平均度数
-    average_degree_per_bin = df.resample('1D').mean()['degree']
-   
-    # 可视化每个时间箱中的平均度数
-    average_degree_per_bin = average_degree_per_bin.fillna(0)
-
-    normalized_values = (average_degree_per_bin.values - average_degree_per_bin.values.min()) / (average_degree_per_bin.values.max() - average_degree_per_bin.values.min())
-    
-    normalized_values_filtered = np.array([x for x in normalized_values if x > 0.05])
-
-    values_fft = fft(normalized_values_filtered)
-    N = len(normalized_values_filtered)
-    frequencies = np.fft.fftfreq(N, d = 1)
-    positive_freqs = frequencies[:N // 2]
-    positive_fft = np.abs(values_fft)[:N // 2]
-    peak_freq = positive_freqs[np.argmax(positive_fft)]
-    
-    peak_index = np.argmax(positive_fft)
-    peak_freq = positive_freqs[peak_index]
-    peak_amplitude = positive_fft[peak_index]
-    noise_indices = np.where(positive_freqs != peak_freq)
-    noise_amplitude = np.mean(positive_fft[noise_indices])
-    SNR = peak_amplitude / noise_amplitude
-    print(f"SNR: {graph_name}", SNR)
-
-    # # 生成拟合的正弦曲线
-    # time = np.arange(0, len(average_degree_per_bin.index), 1)  # 时间
-    # amplitude = np.max(positive_fft) / N
-    # fit_sine_wave = amplitude * np.sin(2 * np.pi * peak_freq * time)
-
-    # ax1.plot(average_degree_per_bin.index, np.abs(fit_sine_wave), label='Fitted Sine Wave', color='coral', linestyle='--',
-    #          )
-    # plt.legend()
-    # 右边的 Y 轴
-    ax2 = ax1.twinx()
-    ax2.bar(average_degree_per_bin.index,normalized_values, color='#000080', alpha=1.0,)
-    # ax2.set_ylabel('Proportion 2', color='coral')
-    ax2.tick_params(axis='y', labelcolor='#000080')
-    ax2.set_ylabel('Proportion of $k$', color='#000080')
-    plt.xticks([])
-    plt.xlabel('Time')
-    # plt.legend()
-    # 计算傅里叶变换
-
-    ax1 = plt.subplot(2, 1, 2)
-    
-    ax1.stem(frequencies[1:N // 2], np.abs(values_fft)[1:N // 2], 'b', markerfmt=" ", basefmt="-b", label = f"Degree Distribution ($k$), SNR = {SNR:.2f} dB")
-    
-    plt.legend()
-    plt.xlabel('Frequency')
-    plt.ylabel('Amplitude')
-    plt.title('Frequency Spectrum for $k$')
-    plt.grid(True)
-    # 添加标题和标签
-    # plt.title('Node Count per Day')
-    
-    plt.savefig(os.path.join(save_dir,f"{graph_name}_movie_day.pdf"))
-    # plt.ylabel('Proportion of Movie Number')
+        spectrum_ax.plot([], [], label=label)
+    spectrum_ax.legend()
+    spectrum_ax.set_xlabel('Frequency (cycles/day)')
+    spectrum_ax.set_ylabel('Power per frequency bin')
+    spectrum_ax.set_title('Mean-centered degree spectrum (daily, zero-filled gaps)')
+    spectrum_ax.grid(True)
+    os.makedirs(save_dir, exist_ok=True)
+    fig.savefig(os.path.join(save_dir, f"{graph_name}_movie_day.pdf"))
+    plt.close(fig)
+    print(f"SNR: {graph_name}: {result['status']}, {score_label}")
+    return result
 
 
 def plot_node_t_movie(G:nx.DiGraph,

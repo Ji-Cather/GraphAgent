@@ -221,7 +221,9 @@ def calculate_all_graph_matrix(
                             ],
                 xmin:int = 3,
                 threshold = 1000):
-    article_meta_data = dict(list(article_meta_data.items())[:threshold])
+    # The CLI uses -1 to request every article, not Python's "all but last".
+    if threshold != -1:
+        article_meta_data = dict(list(article_meta_data.items())[:threshold])
     graphs = build_graphs(article_meta_data,
                  author_info, 
                  article_num = article_num,

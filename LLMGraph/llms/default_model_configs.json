@@ -32,7 +32,7 @@
         "model_name": "llama3-70B",
         "api_key": "vllm_api",
         "client_args": {
-            "base_url": "vllm_server_url"
+            "base_url": "http://127.0.0.1:8000/v1"
         },
         "generate_args": {
             "temperature": 0.9,

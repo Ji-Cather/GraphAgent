@@ -54,17 +54,19 @@ choose_reason: &choose_reason |-
   {citation_reasons}
 
 
-  You should give reasons for choosing your citations, repeat for {num_citation} citations.
-  And you should respond a list for all the citations
+  You should give reasons for each of the {num_citation} citations exactly once.
+  Return only a JSON list of objects in this format:
   [
-      "index": (integer, the index of the citation),
-      "reason":(a list of reason indexs (integer), you can choose more than one, sort by importance), 
-      "section": (a list of indexs of paper sections (integer), you can choose more than one),
-      "importance": (score from 0-10)
-      ... (This repeats for all the citations)
+    {{
+      "index": (integer, the 1-based index in the paper's citations list),
+      "reason": (a list of integer reason indices, ordered by importance),
+      "section": (a list of integer paper section indices),
+      "importance": (a numeric score from 0 to 10),
+      "explanation": (a string explaining the citation)
+    }}
   ]
-  
-  Now respond, return the list only:
+
+  Now respond:
   {agent_scratchpad}
 
 

@@ -22,9 +22,10 @@ def calculate_gcc_size(DG:nx.DiGraph,
             largest_cc = max(nx.connected_components(subgraph), key=len)
             relative_size = len(largest_cc) / subgraph.number_of_nodes()
         relative_sizes.append(relative_size)
-        diameter = calculate_effective_diameter(largest_cc)
+        diameter = calculate_effective_diameter(subgraph.subgraph(largest_cc))
         diameters.append(diameter)
 
+    os.makedirs(save_dir, exist_ok=True)
     plt_data ={
         "relative_size":  relative_sizes,
         "diameter": diameters

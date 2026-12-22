@@ -5,35 +5,75 @@ from typing import (
     Callable)
 from langchain_core.pydantic_v1 import root_validator
 from functools import cmp_to_key
+from datetime import datetime, timezone
+from decimal import Decimal
+import json
+import math
+
+
+# similarity_search_with_relevance_scores returns normalized relevance (higher
+# is better), unlike FAISS similarity_search_with_score's raw L2 distances.
+# Fixed bins keep citation/recency preference transitive: pairwise distance
+# thresholds can create sorting cycles. Bin boundaries are multiples of 0.05.
+RELEVANCE_BIN_WIDTH = Decimal("0.05")
+
+
+def _relevance(item):
+    score = float(item[1])
+    if not math.isfinite(score):
+        raise ValueError("retrieval relevance scores must be finite")
+    return score
+
+
+def _stable_document_key(doc):
+    metadata = doc.metadata
+    identity = next((str(metadata[key]) for key in
+                     ("MovieId", "id", "title", "Title", "source")
+                     if metadata.get(key) is not None), "")
+    # Full content resolves collisions in titles/IDs without object addresses or
+    # input-position tie breaks. Identical documents are equivalent.
+    return (identity, json.dumps(metadata, sort_keys=True, default=str),
+            doc.page_content)
+
+
+def _numeric_priority(value):
+    try:
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            value = value.timestamp()
+        value = float(value)
+        return value if math.isfinite(value) else float("-inf")
+    except (TypeError, ValueError, OverflowError):
+        return float("-inf")
+
+
+def _ranking_key(item, priority_field=None):
+    score = _relevance(item)
+    bucket = math.floor(Decimal(str(score)) / RELEVANCE_BIN_WIDTH)
+    priority = _numeric_priority(item[0].metadata.get(priority_field))
+    return (-bucket, -priority, -score, _stable_document_key(item[0]))
+
+
+def _compare_keys(key1, key2):
+    return (key1 > key2) - (key1 < key2)
 
 
 def compare_article_items(item1, item2):
-    try:
-        if abs(item1[1]-item2[1]>0.05):
-            return item2[1] - item1[1]
-        else:
-            return item2[0].metadata["cited"] - item1[0].metadata["cited"]
-    except:
-        return item2[1] - item1[1]
-    
+    return _compare_keys(_ranking_key(item1, "cited"),
+                         _ranking_key(item2, "cited"))
 
-    
+
 def compare_movie_items(item1, item2):
-    try:
-        if abs(item1[1]-item2[1]>0.05):
-            return item2[1] - item1[1]
-        else:
-            return item2[0].metadata["Timestamp"] - item1[0].metadata["Timestamp"]
-    except:
-        return item2[1] - item1[1]  
+    return _compare_keys(_ranking_key(item1, "Timestamp"),
+                         _ranking_key(item2, "Timestamp"))
+
 
 def compare_social_items(item1, item2):
     try:
         return item2[1] - item1[1]
     except:
         raise NotImplementedError("Only support score_cite==True for social environment!")
-        
-
 
 
 @retriever_registry.register("graph_vector_retriever")

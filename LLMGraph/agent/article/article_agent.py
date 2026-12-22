@@ -245,8 +245,10 @@ The paper you are going to write is about: {topic}
         
         cited_doc_titles = research_content["citations"]
         if len(cited_doc_titles) == 0:
-            print("no citation for", research_content)
-            return Msg(self.name,content=research_content,role="assistant")
+            research_content["citation_reasons"] = []
+            reason_msg = Msg(self.name, content=research_content, role="assistant")
+            self.write_memory.add_message(reason_msg)
+            return reason_msg
         
          
         citation_motive_reasons = """
@@ -300,19 +302,24 @@ time: {cur_time_str}
                 "num_citation": len(cited_doc_titles)
             }
             self.reset_state("choose_reason")
+            research_content[reason_key] = []
             try:
                 response = self.step(prompt_inputs)
-                citation_reasons = response.content.get("return_values",{}).get("citation_reasons",{})
+                citation_reasons = response.content.get("return_values",{}).get("citation_reasons",[])
                 try:
                     json.dumps(citation_reasons)
                 except:
-                    citation_reasons = {}
+                    citation_reasons = []
                 research_content[reason_key] = citation_reasons
             except:
                 pass
         
+        # Motives describe the scientific use/importance of each citation.
+        # part_reason describes selection preferences (citations, recency,
+        # familiarity, etc.) and is retained for analysis, not counted again.
+        research_content["citation_reasons"] = research_content.get("motive_reason", [])
         reason_msg = Msg(self.name,content = research_content,role="assistant")
-        
+
         self.write_memory.add_message(reason_msg)
 
         return reason_msg

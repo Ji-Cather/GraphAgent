@@ -29,12 +29,12 @@ And You should also prepare api key for config_name == "default".
 },
     // VLLM Server api key
  {
-        "config_name": "llama3-70B",
+        "config_name": "llama3",
         "model_type": "openai_chat",
         "model_name": "llama3-70B",
         "api_key": "vllm_api",
         "client_args": {
-            "base_url": "vllm_server_url"
+            "base_url": "http://127.0.0.1:8000/v1"
         },
         "generate_args": {
             "temperature": 0.9,
@@ -64,12 +64,28 @@ Then create the experiment, and install the required packages:
     pip install -i "requirements.txt"
     ```
 
+### Citeseer vLLM example configuration
+
+`fast_vllm_445_test/config.yaml` uses `llama3` for both the article manager
+and article agents. This name resolves in `LLMGraph/llms/default_model_configs.json`
+to the OpenAI-compatible vLLM endpoint `http://127.0.0.1:8000/v1` and served
+model name `llama3-70B`. Configure the endpoint for your server, and serve the
+intended Llama 3 70B checkpoint with `--served-model-name llama3-70B` (or update
+both names together). Use `MODEL=llama` for its prompt templates.
+
+These are example configuration declarations. They do not identify weights
+actually served, or verify the model used in historical paper experiments;
+that requires server launch arguments/checkpoint identity and run logs.
+The `default` GPT configuration is separate and is used by the optional
+user-input configuration assistant, not this example (`use_agent_config: false`).
+No LLM requests are made by the offline checks in [FIX_BUG.md](FIX_BUG.md).
+
 ### Data preparation
 please refer to https://modelscope.cn/datasets/cather111/GAG_data
 
 for downloading the data, you can run:
 ```
-git clone https://oauth2:RxG7vLWFP_NbDhmB9kXG@www.modelscope.cn/datasets/cather111/GAG_data.git
+git clone https://modelscope.cn/datasets/cather111/GAG_data.git
 ```
 
 

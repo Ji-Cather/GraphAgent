@@ -15,6 +15,7 @@ from langchain_community.embeddings.huggingface import HuggingFaceEmbeddings
 import random
 import networkx as nx
 from LLMGraph.utils.io import readinfo,writeinfo
+from LLMGraph.utils.coauthor import unique_author_ids, update_coauthor_ids
 from LLMGraph.retriever import retriever_registry
 
 from LLMGraph.output_parser import find_and_load_json
@@ -520,24 +521,19 @@ I need you to give a list of author infos with the constraints for each attribut
                 "cited_articles":[]
             })
             if title not in self.article_meta_data.keys():
+                co_authors_article = unique_author_ids(article["author_ids"])
+                for author_id in co_authors_article:
+                    if author_id not in self.author_data:
+                        raise ValueError(f"unknown author {author_id}")
+                article["author_ids"] = co_authors_article
                 assert not os.path.exists(path_new_article),f"{path_new_article} exists!!"
                 with open(path_new_article,"w") as f:
                     f.write(title + " "+ abstract)
-               
-                
-                co_authors_article = article["author_ids"]
-                
-                for author_id in article["author_ids"]:
-                    assert author_id in self.author_data.keys(),f"unknown author {author_id}"
 
+                update_coauthor_ids(self.author_data, co_authors_article)
+                for author_id in co_authors_article:
                     self.author_data[author_id]["articles"].append(title)
                     self.author_data[author_id]["publications"] +=1
-                    co_authors = self.author_data[author_id].get("co_author_ids",[])
-                    for co_author_a in co_authors_article:
-                        if co_author_a != author_id and \
-                            co_author_a not in co_authors:
-                                co_authors.append(author_id)
-                    self.author_data[author_id]["co_author_ids"] = list(set(co_authors))
                 
                     
                 """update citations"""

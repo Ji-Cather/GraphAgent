@@ -25,6 +25,7 @@ def get_hashimoto_matrix(G:nx.DiGraph):
     return B
 
 def calculate_second_avg_degree(G:nx.DiGraph):
+    """Mean sum of neighbor total degrees (successors for a directed graph)."""
     # 初始化二阶度总和变量
     second_order_degrees_total = 0
 
@@ -46,10 +47,16 @@ def calculate_DG_base_indicators(G:nx.DiGraph,
                             graph_name = "G",
                             type="article"):
 
-    # 计算节点的度
-    degrees = G.degree()
-    mean_degree = sum(dict(degrees).values()) / G.number_of_nodes()
-    std_degree = nx.degree_assortativity_coefficient(G)
+    """Export degree moments over all nodes, including isolates.
+
+    For directed graphs, degree means total degree (in-degree + out-degree).
+    ``Std Degree`` is the population standard deviation (ddof=0), and
+    ``avg_degree_squared`` is E[degree**2], not the neighbor-degree statistic
+    exported separately as ``2nd_avg_degree``.
+    """
+    degrees = np.asarray([degree for _, degree in G.degree()], dtype=float)
+    mean_degree = np.mean(degrees)
+    std_degree = np.std(degrees, ddof=0)
 
     # # 计算图的最大特征值
     # # 将有向图转换为无向图
@@ -98,7 +105,7 @@ def calculate_DG_base_indicators(G:nx.DiGraph,
     degree_squared_sum = sum(degree**2 for node, degree in G.degree())
     # 计算度数平方的平均值
     average_degree_squared = degree_squared_sum / G.number_of_nodes()
-    df.loc[graph_name,'avg_degree_squared'] = calculate_second_avg_degree(G)
+    df.loc[graph_name,'avg_degree_squared'] = average_degree_squared
     df.loc[graph_name,'2nd_avg_degree'] = calculate_second_avg_degree(G)
 
     # # 计算传递性
@@ -139,7 +146,9 @@ def calculate_effective_diameter(G, percentile=0.9):
     
     # Total number of pairs
     total_pairs = len(all_lengths)
-    
+    if not total_pairs:
+        return np.nan  # No reachable distinct pairs (e.g. only isolated nodes).
+
     # Find the smallest integer d such that g(d) >= percentile
     cumulative_distribution = np.cumsum(np.bincount(all_lengths, minlength=max(all_lengths) + 1)) / total_pairs
     d = np.searchsorted(cumulative_distribution, percentile, side='right')

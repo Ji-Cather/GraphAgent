@@ -1,4 +1,5 @@
 import networkx as nx
+from LLMGraph.utils.coauthor import unique_author_ids, iter_coauthor_pairs
 from LLMGraph.utils.io import readinfo,writeinfo
 import os
 import json 
@@ -76,13 +77,10 @@ def build_co_authorship_network(
                     country=author["country"],
                     topics = author["topics"])
     for title, article in article_meta_data.items():
-        authors = article["author_ids"]
-        for author_i in authors:
-            for author_j in authors:
-                if author_i == author_j:
-                    continue
-            co_authorship_network.add_edge(
-                author_j, author_i)
+        authors = unique_author_ids(article["author_ids"])
+        # Preserve single-author papers, including authors missing metadata.
+        co_authorship_network.add_nodes_from(authors)
+        co_authorship_network.add_edges_from(iter_coauthor_pairs(authors))
     return co_authorship_network        
     
 
