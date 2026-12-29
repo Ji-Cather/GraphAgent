@@ -1,0 +1,7 @@
+# Graph expansion evaluation only. Tested with Python 3.9.23.
+networkx==3.2.1
+numpy==1.26.4
+pandas==1.5.3
+powerlaw==1.5
+scipy==1.13.1
+torch==2.2.2
